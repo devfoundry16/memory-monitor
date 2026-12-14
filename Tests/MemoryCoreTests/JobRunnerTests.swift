@@ -46,12 +46,16 @@ import Testing
         let missing = await JobRunner.run(scriptPath: "/nonexistent/job.sh", timeout: 5)
         #expect(missing.record.outcome == .failed)
         #expect(missing.record.message.hasPrefix("Can't run"))
+        #expect(missing.record.exitCode == nil)
+        #expect(!missing.hasNotifyLine)
 
         let (path, root) = try makeScript("echo hi", executable: false)
         defer { try? FileManager.default.removeItem(at: root) }
         let r = await JobRunner.run(scriptPath: path, timeout: 5)
         #expect(r.record.outcome == .failed)
         #expect(r.record.message.contains("not executable"))
+        #expect(r.record.exitCode == nil)
+        #expect(!r.hasNotifyLine)
     }
 
     @Test func timeoutKillsHangingScript() async throws {
@@ -79,5 +83,65 @@ import Testing
     @Test func pathWithSpacesRuns() async throws {
         let r = try await run("echo ok", folderName: "my jobs")
         #expect(r.record.outcome == .success)
+    }
+
+    private func isGone(_ pid: pid_t) async -> Bool {
+        for _ in 0..<20 {
+            if kill(pid, 0) != 0 { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return false
+    }
+
+    private func childPID(in root: URL) throws -> pid_t {
+        let text = try String(contentsOf: root.appendingPathComponent("jobs/child.pid"), encoding: .utf8)
+        return try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+
+    @Test func outputIsCappedAtSixtyFourKilobytes() async throws {
+        let r = try await run(#"head -c 200000 /dev/zero | tr '\0' x; echo; echo "notify: end""#)
+        #expect(r.record.message == "end")
+        #expect(r.record.tail.utf8.count <= 64 * 1024)
+        #expect(r.record.tail.utf8.count > 30_000) // the cap kept a large tail, not nothing
+        #expect(r.record.tail.hasSuffix("\nnotify: end"))
+    }
+
+    @Test func lastLinesBeforeExitAreKept() async throws {
+        let r = try await run(#"for i in $(seq 1 2000); do echo line$i; done; echo "notify: last""#)
+        #expect(r.record.message == "last")
+        #expect(r.record.tail.hasSuffix("notify: last"))
+        #expect(r.record.tail.contains("line2000"))
+    }
+
+    @Test func timeoutKillsGrandchildren() async throws {
+        let (path, root) = try makeScript("trap '' TERM; sleep 30 & echo $! > child.pid; wait")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let r = await JobRunner.run(scriptPath: path, timeout: 1)
+        #expect(r.record.outcome == .failed)
+        #expect(await isGone(try childPID(in: root)))
+    }
+
+    @Test func cancellationStopsTheScript() async throws {
+        let (path, root) = try makeScript("sleep 30 & echo $! > child.pid; wait")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let task = Task { await JobRunner.run(scriptPath: path, timeout: 30) }
+        // Cancel only once the script is really running (it writes child.pid first).
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: root.appendingPathComponent("jobs/child.pid").path) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        let start = Date()
+        task.cancel()
+        let r = await task.value
+        #expect(Date().timeIntervalSince(start) < 5)
+        #expect(r.record.outcome == .failed)
+        #expect(await isGone(try childPID(in: root)))
+    }
+
+    @Test func scriptKilledBySignalFails() async throws {
+        let r = try await run("kill -9 $$")
+        #expect(r.record.outcome == .failed)
+        #expect(r.record.exitCode == nil)
+        #expect(r.record.message == "Stopped by signal 9")
     }
 }
