@@ -107,6 +107,8 @@ public enum JobReport {
     }
 
     public static func tail(_ output: String, lines: Int = 50) -> String {
-        output.split(separator: "\n", omittingEmptySubsequences: false).suffix(lines).joined(separator: "\n")
+        var all = output.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        if all.last?.isEmpty == true { all.removeLast() } // output normally ends with a newline
+        return all.suffix(lines).joined(separator: "\n")
     }
 }

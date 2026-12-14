@@ -45,6 +45,17 @@ import Testing
         #expect(tail.split(separator: "\n").count == 50)
     }
 
+    @Test func tailHandlesTrailingNewlineAndCRLF() {
+        let lf = (1...120).map(String.init).joined(separator: "\n") + "\n"
+        #expect(JobReport.tail(lf).hasPrefix("71"))
+        #expect(JobReport.tail(lf).split(separator: "\n").count == 50)
+        let crlf = (1...120).map(String.init).joined(separator: "\r\n") + "\r\n"
+        let tail = JobReport.tail(crlf)
+        #expect(tail.hasPrefix("71"))
+        #expect(tail.hasSuffix("120"))
+        #expect(tail.split(separator: "\n").count == 50)
+    }
+
     @Test func jobDecodesWithDefaults() throws {
         let job = ScheduledJob(name: "Sync", scriptPath: "/tmp/sync.sh", schedule: .daily(hour: 9, minute: 0))
         let back = try JSONDecoder().decode(ScheduledJob.self, from: JSONEncoder().encode(job))
