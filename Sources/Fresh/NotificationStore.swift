@@ -11,6 +11,16 @@ final class NotificationStore {
     var reminders: [Reminder] {
         didSet { save(reminders, Self.remindersKey); recomputeDue(); askPermissionIfNeeded() }
     }
+    var jobs: [ScheduledJob] {
+        didSet { save(jobs, Self.jobsKey); recomputeDue(); askPermissionIfNeeded() }
+    }
+    /// The last run of each job.
+    private(set) var jobRuns: [UUID: JobRunRecord] {
+        didSet { save(jobRuns, Self.jobRunsKey) }
+    }
+    /// When each enabled job next runs.
+    private(set) var jobNextDue: [UUID: Date] = [:]
+    private(set) var runningJobs: Set<UUID> = []
     var ipWatch: IPWatchSettings {
         didSet { save(ipWatch, Self.ipWatchKey); askPermissionIfNeeded() }
     }
@@ -39,6 +49,8 @@ final class NotificationStore {
     @ObservationIgnored private let bannerDelegate = BannerDelegate()
 
     private static let remindersKey = "reminders"
+    private static let jobsKey = "scheduledJobs"
+    private static let jobRunsKey = "scheduledJobRuns"
     private static let ipWatchKey = "ipWatch"
     private static let ipStateKey = "ipWatchState"
 
@@ -49,6 +61,8 @@ final class NotificationStore {
 
     init() {
         reminders = Self.load(Self.remindersKey) ?? []
+        jobs = Self.load(Self.jobsKey) ?? []
+        jobRuns = Self.load(Self.jobRunsKey) ?? [:]
         ipWatch = Self.load(Self.ipWatchKey) ?? IPWatchSettings()
         ipState = UserDefaults.standard.string(forKey: Self.ipStateKey)
         recomputeDue()
@@ -72,6 +86,7 @@ final class NotificationStore {
             post(title: reminder.title, body: reminder.body, sound: reminder.sound)
             if case .once = reminder.schedule { setEnabled(reminder.id, false) }
         }
+        for job in JobScheduler.due(jobs, nextDue: jobNextDue, running: runningJobs, now: now) { startRun(job) }
         recomputeDue(from: now)
 
         if ipWatch.enabled, !checking,
@@ -86,6 +101,58 @@ final class NotificationStore {
             due[reminder.id] = reminder.schedule.nextFire(after: now)
         }
         if due != nextDue { nextDue = due }
+
+        var jobDue: [UUID: Date] = [:]
+        for job in jobs where job.enabled {
+            // A job that is due (or running) keeps its time, so tick() can start it and a run
+            // in progress isn't rescheduled; finishing a run recomputes from its finish time.
+            if let existing = jobNextDue[job.id], existing <= now { jobDue[job.id] = existing }
+            else { jobDue[job.id] = job.schedule.nextFire(after: now) }
+        }
+        if jobDue != jobNextDue { jobNextDue = jobDue }
+    }
+
+    // MARK: Jobs
+
+    func addJob(_ job: ScheduledJob) { jobs.append(job) }
+
+    func updateJob(_ job: ScheduledJob) {
+        guard let i = jobs.firstIndex(where: { $0.id == job.id }) else { return addJob(job) }
+        jobs[i] = job
+    }
+
+    func deleteJob(_ job: ScheduledJob) {
+        jobs.removeAll { $0.id == job.id }
+        jobRuns[job.id] = nil
+    }
+
+    func setJobEnabled(_ id: UUID, _ enabled: Bool) {
+        guard let i = jobs.firstIndex(where: { $0.id == id }) else { return }
+        jobs[i].enabled = enabled
+    }
+
+    /// Runs the job now, whatever its schedule. Does nothing if it's already running.
+    func runJobNow(_ id: UUID) {
+        guard let job = jobs.first(where: { $0.id == id }) else { return }
+        startRun(job)
+    }
+
+    private func startRun(_ job: ScheduledJob) {
+        guard runningJobs.insert(job.id).inserted else { return }
+        Task {
+            let (record, hasNotifyLine) = await JobRunner.run(scriptPath: job.scriptPath,
+                                                              timeout: TimeInterval(job.timeoutMinutes * 60))
+            runningJobs.remove(job.id)
+            guard jobs.contains(where: { $0.id == job.id }) else { return } // deleted mid-run
+            jobRuns[job.id] = record
+            if JobReport.shouldNotify(rule: job.notify, outcome: record.outcome, hasNotifyLine: hasNotifyLine) {
+                post(title: job.name, body: record.message,
+                     sound: record.outcome == .success ? job.successSound : job.problemSound)
+            }
+            jobNextDue[job.id] = nil // drop the stale due time so the next one counts from the finish
+            if case .once = job.schedule { setJobEnabled(job.id, false) }
+            recomputeDue(from: record.finished)
+        }
     }
 
     // MARK: Reminders
@@ -252,7 +319,7 @@ final class NotificationStore {
     }
 
     private func askPermissionIfNeeded() {
-        guard !askedPermission, let center, ipWatch.enabled || reminders.contains(where: \.enabled) else { return }
+        guard !askedPermission, let center, ipWatch.enabled || reminders.contains(where: \.enabled) || jobs.contains(where: \.enabled) else { return }
         askedPermission = true
         center.requestAuthorization(options: [.alert]) { granted, _ in
             Task { @MainActor in self.notificationsDenied = !granted }
