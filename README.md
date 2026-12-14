@@ -21,14 +21,14 @@ A small menu bar app for macOS that shows how much memory, CPU, GPU and disk you
     youruser ALL=(root) NOPASSWD: /usr/bin/systemctl restart wg-quick@us-sea
     ```
 
-    Scheduled jobs, also on the Alerts tab: a job is a script, a schedule and a notification rule. Exit code 0 means success, 2 means it needs you, and anything else means it failed. If the script prints a line starting with `notify:`, the rest of that line becomes the notification text. Notify rules: problems only, every run (a problem or any `notify:` line, never a silent success), or only when the script prints a `notify:` line. Jobs run only while Fresh is open. Fresh adds /opt/homebrew/bin and /usr/local/bin to PATH, and when the timeout hits it stops the script and everything it started.
+    Scheduled jobs, also on the Alerts tab: a job is a script, a schedule and a notification rule. Exit code 0 means success, 2 means it needs you, and anything else means it failed. If the script prints a line starting with `notify:`, the rest of that line becomes the notification text. Notify rules: problems only, every run (a problem or any `notify:` line, never a silent success), or only when the script prints a `notify:` line. Jobs start only while Fresh is open. Fresh adds /opt/homebrew/bin and /usr/local/bin to PATH. Jobs get Fresh's own environment, not variables set in ~/.zshrc. When the timeout hits, Fresh stops the script and everything it started.
 - **History graphs** on the Memory, CPU, GPU and Disk tabs, over the last minute, 10 minutes or hour. Hover to see the values at any moment.
 - **Process list** with name, PID, user, parent, memory, CPU %, GPU %, disk traffic (bytes read and written per second) and threads. Sort by any column and search by name. By default, helper processes are grouped under the app they belong to, so an app's total includes all its helpers.
 - **Force Stop.** Ends an app with all its helpers, or any single process. Fresh asks politely first (SIGTERM), then forces it (SIGKILL) after 2 seconds. Stopping a process owned by another user or by the system asks for an administrator password. Fresh refuses to stop the kernel, `launchd` or itself, and warns before stopping processes that would end your session, such as `WindowServer`.
 - **Seven colour themes.**
 - **Light on resources:** about 1–2% CPU and under 50 MB of memory with the window open.
 
-Fresh makes no network connections and collects no data.
+Fresh collects no data. It goes online only for the IP watch's lookup, and scheduled jobs run your own scripts with your permissions.
 
 ## Cache cleaner
 

@@ -79,7 +79,8 @@ public enum JobReport {
         for line in output.split(whereSeparator: \.isNewline).reversed() {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("notify:") {
-                return String(trimmed.dropFirst("notify:".count)).trimmingCharacters(in: .whitespaces)
+                let text = String(trimmed.dropFirst("notify:".count)).trimmingCharacters(in: .whitespaces)
+                return text.isEmpty ? nil : text // a bare `notify:` is no notify line
             }
         }
         return nil
@@ -88,14 +89,18 @@ public enum JobReport {
     /// A timeout wins over the output; otherwise the notify line, the last non-empty line, then a fallback.
     public static func message(output: String, outcome: JobOutcome, exitCode: Int32?, timedOutAfter minutes: Int?) -> String {
         if let minutes { return "Timed out after \(minutes) min" }
-        if let line = notifyLine(in: output) { return line }
+        if let line = notifyLine(in: output) { return capped(line) }
         if let last = output.split(whereSeparator: \.isNewline)
-            .map({ $0.trimmingCharacters(in: .whitespaces) }).last(where: { !$0.isEmpty }) { return last }
+            .map({ $0.trimmingCharacters(in: .whitespaces) }).last(where: { !$0.isEmpty }) { return capped(last) }
         switch outcome {
         case .success: return "Finished"
         case .needsYou: return "Needs you"
         case .failed: return "Failed with exit code \(exitCode ?? -1)"
         }
+    }
+
+    static func capped(_ text: String, at limit: Int = 200) -> String {
+        text.count > limit ? String(text.prefix(limit)) + "…" : text
     }
 
     public static func shouldNotify(rule: JobNotifyRule, outcome: JobOutcome, hasNotifyLine: Bool) -> Bool {

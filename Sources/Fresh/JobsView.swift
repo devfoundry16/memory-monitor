@@ -77,6 +77,7 @@ private struct JobRow: View {
                     Text(job.schedule.summary + " · " + status)
                         .font(Theme.Typeface.captionSm).foregroundStyle(Theme.Palette.mute)
                         .multilineTextAlignment(.leading)
+                        .lineLimit(2)
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: showingOutput.projectedValue) { output }
@@ -198,7 +199,8 @@ private struct JobEditor: View {
             }
 
             if !job.scriptPath.isEmpty, !FileManager.default.isExecutableFile(atPath: job.scriptPath) {
-                Text("This file isn't executable. Run chmod +x on it.")
+                Text(FileManager.default.fileExists(atPath: job.scriptPath)
+                     ? "This file isn't executable. Run chmod +x on it." : "This file doesn't exist.")
                     .font(Theme.Typeface.captionSm).foregroundStyle(Theme.Palette.warning)
             }
 

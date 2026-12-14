@@ -143,14 +143,19 @@ final class NotificationStore {
             let (record, hasNotifyLine) = await JobRunner.run(scriptPath: job.scriptPath,
                                                               timeout: TimeInterval(job.timeoutMinutes * 60))
             runningJobs.remove(job.id)
-            guard jobs.contains(where: { $0.id == job.id }) else { return } // deleted mid-run
+            guard jobs.contains(where: { $0.id == job.id }) else { return } // deleted mid-run: discard the result
+            let current = jobs.first(where: { $0.id == job.id }) ?? job // edited mid-run: use the new rule, sounds and name
             jobRuns[job.id] = record
-            if JobReport.shouldNotify(rule: job.notify, outcome: record.outcome, hasNotifyLine: hasNotifyLine) {
-                post(title: job.name, body: record.message,
-                     sound: record.outcome == .success ? job.successSound : job.problemSound)
+            if JobReport.shouldNotify(rule: current.notify, outcome: record.outcome, hasNotifyLine: hasNotifyLine) {
+                post(title: current.name, body: record.message,
+                     sound: record.outcome == .success ? current.successSound : current.problemSound,
+                     identifier: "job-\(job.id)")
             }
             jobNextDue[job.id] = nil // drop the stale due time so the next one counts from the finish
-            if case .once = job.schedule { setJobEnabled(job.id, false) }
+            // A one-time job is spent only once its date has passed; Run now before then must not turn it off.
+            if case .once = current.schedule, current.schedule.nextFire(after: record.finished) == nil {
+                setJobEnabled(job.id, false)
+            }
             recomputeDue(from: record.finished)
         }
     }
@@ -296,13 +301,13 @@ final class NotificationStore {
 
     // MARK: Posting
 
-    private func post(title: String, body: String, sound: AlertSound) {
+    private func post(title: String, body: String, sound: AlertSound, identifier: String? = nil) {
         if let center {
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body
             // No notification sound: `play` makes it, so it repeats and isn't muted by Focus.
-            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            center.add(UNNotificationRequest(identifier: identifier ?? UUID().uuidString, content: content, trigger: nil))
         }
         play(sound)
     }

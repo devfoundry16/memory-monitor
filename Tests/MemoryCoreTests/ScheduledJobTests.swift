@@ -56,7 +56,14 @@ import Testing
         #expect(tail.split(separator: "\n").count == 50)
     }
 
-    @Test func jobDecodesWithDefaults() throws {
+    @Test func bareNotifyLineIsIgnoredAndLongMessagesAreCapped() {
+        #expect(JobReport.notifyLine(in: "x\nnotify:   \n") == nil)
+        let long = String(repeating: "a", count: 500)
+        let msg = JobReport.message(output: "notify: " + long, outcome: .success, exitCode: 0, timedOutAfter: nil)
+        #expect(msg == String(repeating: "a", count: 200) + "…")
+    }
+
+    @Test func jobRoundTripsThroughCodable() throws {
         let job = ScheduledJob(name: "Sync", scriptPath: "/tmp/sync.sh", schedule: .daily(hour: 9, minute: 0))
         let back = try JSONDecoder().decode(ScheduledJob.self, from: JSONEncoder().encode(job))
         #expect(back == job)

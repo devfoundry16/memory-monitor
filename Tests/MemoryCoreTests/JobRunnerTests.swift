@@ -59,11 +59,26 @@ import Testing
     }
 
     @Test func timeoutKillsHangingScript() async throws {
+        // The script writes `ready` once its trap is set, so the kill provably lands while it hangs.
+        let (path, root) = try makeScript("trap '' TERM; echo > ready; sleep 30")
+        defer { try? FileManager.default.removeItem(at: root) }
         let start = Date()
-        let r = try await run("trap '' TERM; sleep 30", timeout: 1)
+        let r = await JobRunner.run(scriptPath: path, timeout: 3)
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("jobs/ready").path))
         #expect(r.record.outcome == .failed)
         #expect(r.record.message == "Timed out after 0 min")
-        #expect(Date().timeIntervalSince(start) < 6)
+        #expect(Date().timeIntervalSince(start) < 10)
+    }
+
+    @Test func scriptDoesNotInheritOpenFileDescriptors() async throws {
+        let leak = Pipe()
+        let leaked = [leak.fileHandleForReading.fileDescriptor, leak.fileHandleForWriting.fileDescriptor]
+        let r = try await run(#"for f in /dev/fd/*; do echo "fd ${f##*/}"; done"#)
+        let seen = r.record.tail.split(separator: "\n").compactMap { Int32($0.dropFirst(3)) }
+        #expect(seen.contains(1))
+        for fd in leaked where fd >= 4 { #expect(!seen.contains(fd)) }
+        // 0, 1, 2, the directory fd the glob uses (3) and the shell's own script fd (255).
+        #expect(seen.allSatisfy { $0 < 4 || $0 == 255 })
     }
 
     @Test func largeOutputIsCappedAndDoesNotDeadlock() async throws {
@@ -114,9 +129,10 @@ import Testing
     }
 
     @Test func timeoutKillsGrandchildren() async throws {
-        let (path, root) = try makeScript("trap '' TERM; sleep 30 & echo $! > child.pid; wait")
+        let (path, root) = try makeScript("trap '' TERM; sleep 30 & echo $! > child.pid; echo > ready; wait")
         defer { try? FileManager.default.removeItem(at: root) }
-        let r = await JobRunner.run(scriptPath: path, timeout: 1)
+        let r = await JobRunner.run(scriptPath: path, timeout: 3)
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("jobs/ready").path))
         #expect(r.record.outcome == .failed)
         #expect(await isGone(try childPID(in: root)))
     }
