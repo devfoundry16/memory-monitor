@@ -93,7 +93,12 @@ struct AlertsView: View {
             HStack(alignment: .top, spacing: Theme.Space.xxl) {
                 IPWatchSettingsView().frame(maxWidth: .infinity, alignment: .topLeading)
                 Theme.Palette.hairline.frame(width: 1)
-                RemindersView().frame(maxWidth: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: Theme.Space.xxl) {
+                    RemindersView()
+                    Theme.Palette.hairline.frame(height: 1)
+                    JobsView()
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .padding(Theme.Space.xxl)
         }
@@ -291,55 +296,13 @@ private struct ReminderEditor: View {
     @Environment(NotificationStore.self) private var alerts
     @Environment(\.dismiss) private var dismiss
 
-    enum Kind: Hashable { case once, daily, weekdays, every }
-
-    struct Draft {
-        var reminder: Reminder
-        var kind: Kind
-        var date: Date
-        var time: Date
-        var days: Set<Int>
-        var minutes: Int
-    }
     /// Plain `State` rather than `@State`, whose macro needs Xcode.
-    private let state: State<Draft>
-    private var draft: Binding<Draft> { state.projectedValue }
-    private var d: Draft { state.wrappedValue }
-
-    /// Monday first.
-    private static let weekOrder = [2, 3, 4, 5, 6, 7, 1]
+    private let state: State<Reminder>
+    private var draft: Binding<Reminder> { state.projectedValue }
+    private var current: Reminder { state.wrappedValue }
 
     init(reminder: Reminder) {
-        let calendar = Calendar.current
-        func at(_ hour: Int, _ minute: Int) -> Date {
-            calendar.date(bySettingHour: hour, minute: minute, second: 0, of: .now) ?? .now
-        }
-        var kind = Kind.daily, date = Date.now.addingTimeInterval(3600), time = at(9, 0)
-        var days: Set<Int> = [2, 3, 4, 5, 6], minutes = 30
-        switch reminder.schedule {
-        case .once(let d): (kind, date) = (.once, d)
-        case .daily(let h, let m): (kind, time) = (.daily, at(h, m))
-        case .weekdays(let ds, let h, let m): (kind, days, time) = (.weekdays, ds, at(h, m))
-        case .every(let mins, let start): (kind, minutes, date) = (.every, mins, start)
-        }
-        state = State(initialValue: Draft(reminder: reminder, kind: kind, date: date, time: time, days: days, minutes: minutes))
-    }
-
-    private var schedule: ReminderSchedule {
-        let parts = Calendar.current.dateComponents([.hour, .minute], from: d.time)
-        let (hour, minute) = (parts.hour ?? 0, parts.minute ?? 0)
-        return switch d.kind {
-        case .once: .once(d.date)
-        case .daily: .daily(hour: hour, minute: minute)
-        case .weekdays: .weekdays(days: d.days, hour: hour, minute: minute)
-        case .every: .every(minutes: d.minutes, from: d.date)
-        }
-    }
-
-    private var current: Reminder {
-        var r = d.reminder
-        r.schedule = schedule
-        return r
+        state = State(initialValue: reminder)
     }
 
     var body: some View {
@@ -351,24 +314,16 @@ private struct ReminderEditor: View {
             Grid(alignment: .leading, horizontalSpacing: Theme.Space.md, verticalSpacing: Theme.Space.md) {
                 GridRow {
                     Eyebrow("Title")
-                    ThemedField(text: draft.reminder.title, prompt: "Stand up and stretch")
+                    ThemedField(text: draft.title, prompt: "Stand up and stretch")
                 }
                 GridRow {
                     Eyebrow("Text")
-                    ThemedField(text: draft.reminder.body, prompt: "Optional")
+                    ThemedField(text: draft.body, prompt: "Optional")
                 }
-                GridRow {
-                    Eyebrow("Repeat")
-                    PillTabs(options: [(Kind.once, "Once"), (.daily, "Daily"), (.weekdays, "Weekdays"), (.every, "Every")],
-                             selection: draft.kind)
-                }
-                GridRow {
-                    Eyebrow(d.kind == .every ? "Starting" : d.kind == .once ? "At" : "Time")
-                    timing
-                }
+                ScheduleFields(schedule: draft.schedule)
                 GridRow {
                     Eyebrow("Sound")
-                    SoundPicker(sound: draft.reminder.sound)
+                    SoundPicker(sound: draft.sound)
                 }
             }
 
@@ -400,19 +355,82 @@ private struct ReminderEditor: View {
         .background(Theme.Palette.canvas)
         .environment(\.colorScheme, Theme.bodyScheme)
     }
+}
+
+/// The "Repeat" and time rows shared by the reminder and job editors; drop it inside a `Grid`.
+/// Keeps each kind's last values so switching kinds doesn't lose them, and writes the built schedule back.
+struct ScheduleFields: View {
+    @Binding var schedule: ReminderSchedule
+
+    enum Kind: Hashable { case once, daily, weekdays, every }
+
+    struct Parts: Equatable {
+        var kind: Kind
+        var date: Date
+        var time: Date
+        var days: Set<Int>
+        var minutes: Int
+    }
+    /// Plain `State` rather than `@State`, whose macro needs Xcode.
+    private let state: State<Parts>
+    private var parts: Binding<Parts> { state.projectedValue }
+    private var p: Parts { state.wrappedValue }
+
+    /// Monday first.
+    private static let weekOrder = [2, 3, 4, 5, 6, 7, 1]
+
+    init(schedule: Binding<ReminderSchedule>) {
+        _schedule = schedule
+        let calendar = Calendar.current
+        func at(_ hour: Int, _ minute: Int) -> Date {
+            calendar.date(bySettingHour: hour, minute: minute, second: 0, of: .now) ?? .now
+        }
+        var kind = Kind.daily, date = Date.now.addingTimeInterval(3600), time = at(9, 0)
+        var days: Set<Int> = [2, 3, 4, 5, 6], minutes = 30
+        switch schedule.wrappedValue {
+        case .once(let d): (kind, date) = (.once, d)
+        case .daily(let h, let m): (kind, time) = (.daily, at(h, m))
+        case .weekdays(let ds, let h, let m): (kind, days, time) = (.weekdays, ds, at(h, m))
+        case .every(let mins, let start): (kind, minutes, date) = (.every, mins, start)
+        }
+        state = State(initialValue: Parts(kind: kind, date: date, time: time, days: days, minutes: minutes))
+    }
+
+    private var built: ReminderSchedule {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: p.time)
+        let (hour, minute) = (parts.hour ?? 0, parts.minute ?? 0)
+        return switch p.kind {
+        case .once: .once(p.date)
+        case .daily: .daily(hour: hour, minute: minute)
+        case .weekdays: .weekdays(days: p.days, hour: hour, minute: minute)
+        case .every: .every(minutes: p.minutes, from: p.date)
+        }
+    }
+
+    var body: some View {
+        GridRow {
+            Eyebrow("Repeat")
+            PillTabs(options: [(Kind.once, "Once"), (.daily, "Daily"), (.weekdays, "Weekdays"), (.every, "Every")],
+                     selection: parts.kind)
+        }
+        GridRow {
+            Eyebrow(p.kind == .every ? "Starting" : p.kind == .once ? "At" : "Time")
+            timing.onChange(of: p) { schedule = built }
+        }
+    }
 
     @ViewBuilder private var timing: some View {
-        switch d.kind {
+        switch p.kind {
         case .once:
-            DatePicker("", selection: draft.date, in: Date.now..., displayedComponents: [.date, .hourAndMinute]).labelsHidden()
+            DatePicker("", selection: parts.date, in: Date.now..., displayedComponents: [.date, .hourAndMinute]).labelsHidden()
         case .daily:
-            DatePicker("", selection: draft.time, displayedComponents: .hourAndMinute).labelsHidden()
+            DatePicker("", selection: parts.time, displayedComponents: .hourAndMinute).labelsHidden()
         case .weekdays:
             VStack(alignment: .leading, spacing: Theme.Space.sm) {
                 HStack(spacing: Theme.Space.xs) {
                     ForEach(Self.weekOrder, id: \.self) { day in
-                        let on = d.days.contains(day)
-                        Button { if on { draft.wrappedValue.days.remove(day) } else { draft.wrappedValue.days.insert(day) } } label: {
+                        let on = p.days.contains(day)
+                        Button { if on { parts.wrappedValue.days.remove(day) } else { parts.wrappedValue.days.insert(day) } } label: {
                             Text(Calendar.current.shortWeekdaySymbols[day - 1])
                                 .font(Theme.Typeface.captionMd)
                                 .foregroundStyle(on ? Theme.Palette.onSelection : Theme.Palette.ink)
@@ -425,13 +443,13 @@ private struct ReminderEditor: View {
                         .buttonStyle(.plain)
                     }
                 }
-                DatePicker("", selection: draft.time, displayedComponents: .hourAndMinute).labelsHidden()
+                DatePicker("", selection: parts.time, displayedComponents: .hourAndMinute).labelsHidden()
             }
         case .every:
             HStack(spacing: Theme.Space.md) {
-                DatePicker("", selection: draft.date, displayedComponents: [.date, .hourAndMinute]).labelsHidden()
-                Stepper(value: draft.minutes, in: 1...1440) {
-                    Text("every \(d.minutes) min").font(Theme.Typeface.body).foregroundStyle(Theme.Palette.ink)
+                DatePicker("", selection: parts.date, displayedComponents: [.date, .hourAndMinute]).labelsHidden()
+                Stepper(value: parts.minutes, in: 1...1440) {
+                    Text("every \(p.minutes) min").font(Theme.Typeface.body).foregroundStyle(Theme.Palette.ink)
                 }
                 .fixedSize()
             }
@@ -462,7 +480,7 @@ extension ReminderSchedule {
 // MARK: - Shared controls
 
 /// A system sound menu, how many times it plays, and a preview button.
-private struct SoundPicker: View {
+struct SoundPicker: View {
     @Environment(NotificationStore.self) private var alerts
     @Binding var sound: AlertSound
 
@@ -495,7 +513,7 @@ private struct SoundPicker: View {
 }
 
 /// A text field drawn like the search field: hairline border, accent when focused.
-private struct ThemedField: View {
+struct ThemedField: View {
     @Binding var text: String
     let prompt: String
     @FocusState private var focused: Bool
