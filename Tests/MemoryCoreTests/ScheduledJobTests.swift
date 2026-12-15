@@ -16,6 +16,15 @@ import Testing
         #expect(JobReport.message(output: out, outcome: .success, exitCode: 0, timedOutAfter: nil) == "Posted to NextJob")
     }
 
+    @Test func statusPageFromLastStatusLine() {
+        #expect(JobReport.statusPage(in: "status: /tmp/a.html\nx\nstatus: /tmp/b.html\n") == URL(fileURLWithPath: "/tmp/b.html"))
+        #expect(JobReport.statusPage(in: "status: ~/s.html")?.path == NSHomeDirectory() + "/s.html")
+        #expect(JobReport.statusPage(in: "status: https://example.com/s") == URL(string: "https://example.com/s"))
+        #expect(JobReport.statusPage(in: "status: javascript:alert(1)") == nil)
+        #expect(JobReport.statusPage(in: "status: posted") == nil)
+        #expect(JobReport.statusPage(in: "nothing due\n") == nil)
+    }
+
     @Test func lastLineWhenNoNotifyLine() {
         #expect(JobReport.message(output: "x\n\nnothing due\n\n", outcome: .success, exitCode: 0, timedOutAfter: nil) == "nothing due")
     }
