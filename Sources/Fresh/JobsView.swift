@@ -83,6 +83,11 @@ private struct JobRow: View {
                 .popover(isPresented: showingOutput.projectedValue) { output }
             }
             Spacer()
+            if let page = alerts.jobRuns[job.id].flatMap({ JobReport.statusPage(in: $0.tail) }) {
+                Button("Status") { NSWorkspace.shared.open(page) }
+                    .buttonStyle(OutlineButtonStyle())
+                    .help(page.isFileURL ? page.path : page.absoluteString)
+            }
             Button("Run now") { alerts.runJobNow(job.id) }
                 .buttonStyle(OutlineButtonStyle())
                 .disabled(running)

@@ -75,12 +75,25 @@ public struct JobRunRecord: Codable, Sendable, Hashable {
 
 public enum JobReport {
     /// The text after the last `notify:` line, trimmed.
-    public static func notifyLine(in output: String) -> String? {
+    public static func notifyLine(in output: String) -> String? { lastValue("notify:", in: output) }
+
+    /// The page named by the last `status: <path or http(s) URL>` line: Fresh shows a Status button that opens it.
+    public static func statusPage(in output: String) -> URL? {
+        guard let value = lastValue("status:", in: output) else { return nil }
+        if value.hasPrefix("/") || value.hasPrefix("~") {
+            return URL(fileURLWithPath: (value as NSString).expandingTildeInPath)
+        }
+        guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased()) else { return nil }
+        return url
+    }
+
+    /// The text after the last line starting with `key`, trimmed; a bare key counts as no line.
+    static func lastValue(_ key: String, in output: String) -> String? {
         for line in output.split(whereSeparator: \.isNewline).reversed() {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("notify:") {
-                let text = String(trimmed.dropFirst("notify:".count)).trimmingCharacters(in: .whitespaces)
-                return text.isEmpty ? nil : text // a bare `notify:` is no notify line
+            if trimmed.hasPrefix(key) {
+                let text = String(trimmed.dropFirst(key.count)).trimmingCharacters(in: .whitespaces)
+                return text.isEmpty ? nil : text
             }
         }
         return nil
